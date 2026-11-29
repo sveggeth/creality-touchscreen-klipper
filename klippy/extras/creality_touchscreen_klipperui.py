@@ -188,7 +188,13 @@ def thumbnail_jpeg_reason(thumbs, size, background):
         img = Image.open(io.BytesIO(pick[3])).convert('RGBA')
     except Exception as e:
         return None, "couldn't read the thumbnail (%s)" % (e,)
-    img.thumbnail((size, size))
+    # Fit the box: shrink big thumbnails, and scale small ones up so a
+    # 32x32 slicer thumbnail isn't a speck in the middle of the screen
+    scale = float(size) / max(img.width, img.height)
+    new_size = (max(1, int(round(img.width * scale))),
+                max(1, int(round(img.height * scale))))
+    resample = getattr(Image, 'Resampling', Image).LANCZOS
+    img = img.resize(new_size, resample)
     canvas = Image.new('RGB', (size, size), background)
     canvas.paste(img, ((size - img.width) // 2, (size - img.height) // 2),
                  img)
@@ -199,8 +205,12 @@ def thumbnail_jpeg_reason(thumbs, size, background):
                     progressive=False)
         # Must fit in the screen's memory above VP_THUMB
         if out.tell() <= (0x10000 - ui.VP_THUMB - 2) * 2:
-            return out.getvalue(), "sent %dx%d thumbnail as %d byte JPEG" % (
-                pick[0], pick[1], out.tell())
+            note = ''
+            if max(pick[0], pick[1]) < size // 2:
+                note = (" (small - set the slicer's thumbnail to 300x300"
+                        " for a sharp picture)")
+            return out.getvalue(), "sent %dx%d thumbnail as %d byte JPEG%s" % (
+                pick[0], pick[1], out.tell(), note)
     return None, "thumbnail too large for the screen's memory"
 
 

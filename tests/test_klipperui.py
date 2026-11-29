@@ -412,6 +412,19 @@ class UITest(unittest.TestCase):
         G.get = lambda self, n, d=None: 'tag.gcode' if n == 'FILE' else d
         self.ts.cmd_TOUCHSCREEN_THUMBNAIL_INFO(G())
         self.assertIn('no thumbnail', out[0])
+    def test_small_thumbnail_scaled_up(self):
+        import creality_touchscreen_klipperui as k
+        img = Image.new('RGB', (32, 32), (200, 40, 40))
+        buf = io.BytesIO()
+        img.save(buf, 'PNG')
+        jpeg, reason = k.thumbnail_jpeg_reason(
+            [(32, 32, 'PNG', buf.getvalue())], ui.THUMB_SIZE, ui.PANEL)
+        out = Image.open(io.BytesIO(jpeg))
+        self.assertEqual(out.size, (ui.THUMB_SIZE, ui.THUMB_SIZE))
+        # Red reaches the edges of the box, not just a dot in the middle
+        r, g, b = out.convert('RGB').getpixel((10, ui.THUMB_SIZE // 2))
+        self.assertGreater(r, 150)
+        self.assertIn('300x300', reason)
     def test_every_button_is_handled(self):
         # Every key code in the firmware reaches a handler without error
         keys = set(t[6] for t in self.sim.touches)
