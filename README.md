@@ -46,7 +46,7 @@ the ARM compiler.
 
    ```bash
    cd ~
-   git clone https://github.com/YOUR_GITHUB_NAME/creality-touchscreen-klipper.git
+   git clone https://github.com/sveggeth/creality-touchscreen-klipper.git
    cd creality-touchscreen-klipper
    ./install.sh          # STM32F401 board (most S1 Pro / S1 Plus)
    # ./install.sh f103   # STM32F103 boards
@@ -79,7 +79,7 @@ the ARM compiler.
    [update_manager creality_touchscreen]
    type: git_repo
    path: ~/creality-touchscreen-klipper
-   origin: https://github.com/YOUR_GITHUB_NAME/creality-touchscreen-klipper.git
+   origin: https://github.com/sveggeth/creality-touchscreen-klipper.git
    primary_branch: main
    managed_services: klipper
    ```
