@@ -1,4 +1,4 @@
-# Stock touchscreen for the Ender-3 S1 Pro on Klipper
+# Stock touchscreen update for the Ender-3 S1 Pro on Klipper
 
 [buy me a coffee](https://buymeacoffee.com/sveggeth)
 
