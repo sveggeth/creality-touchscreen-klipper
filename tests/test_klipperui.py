@@ -395,7 +395,7 @@ class UITest(unittest.TestCase):
         img.save(os.path.join(sd, '.thumbs', 'cube-300x300.png'))
         img.save(os.path.join(sd, '.thumbs', 'cube_2-300x300.png'))
         est, fil, thumbs = k.read_metadata(os.path.join(sd, 'cube.gcode'))
-        self.assertEqual([(t[0], t[1]) for t in thumbs], [(300, 300)])
+        self.assertEqual([(t[0], t[1]) for t in thumbs], [(200, 200)])
         # Diagnostic command
         out = []
         class G:
@@ -406,12 +406,36 @@ class UITest(unittest.TestCase):
             def error(self, m):
                 return Exception(m)
         self.ts.cmd_TOUCHSCREEN_THUMBNAIL_INFO(G())
-        self.assertIn('Thumbnails: 300x300 PNG', out[0])
-        self.assertIn('Result: sent 300x300 thumbnail', out[0])
+        self.assertIn('Thumbnails: 200x200 PNG', out[0])
+        self.assertIn('Result: sent 200x200 thumbnail', out[0])
         out[:] = []
         G.get = lambda self, n, d=None: 'tag.gcode' if n == 'FILE' else d
         self.ts.cmd_TOUCHSCREEN_THUMBNAIL_INFO(G())
         self.assertIn('no thumbnail', out[0])
+    def test_cura_upload_thumbnail_preferred(self):
+        # 32x32 in the file, 300x300 "<name>.png" uploaded by Cura
+        import creality_touchscreen_klipperui as k
+        sd = self.printer.objects['virtual_sdcard'].sdcard_dirname
+        small = Image.new('RGB', (32, 32), (0, 0, 255))
+        buf = io.BytesIO()
+        small.save(buf, 'PNG')
+        b64 = base64.b64encode(buf.getvalue()).decode()
+        with open(os.path.join(sd, 'CE3S1_Foot.gcode'), 'w') as f:
+            f.write('; thumbnail begin 32x32 %d\n; %s\n; thumbnail end\n'
+                    'G28\n' % (len(b64), b64))
+        os.makedirs(os.path.join(sd, '.thumbs'), exist_ok=True)
+        Image.new('RGB', (300, 300), (255, 0, 0)).save(
+            os.path.join(sd, '.thumbs', 'CE3S1_Foot.png'))
+        est, fil, thumbs = k.read_metadata(os.path.join(sd, 'CE3S1_Foot.gcode'))
+        self.assertEqual(sorted((t[0], t[1]) for t in thumbs),
+                         [(32, 32), (300, 300)])
+        jpeg, reason = k.thumbnail_jpeg_reason(thumbs, ui.THUMB_SIZE,
+                                               ui.PANEL)
+        self.assertIn('sent 300x300', reason)
+        r, g, b = Image.open(io.BytesIO(jpeg)).convert('RGB').getpixel(
+            (140, 140))
+        self.assertGreater(r, 200)
+        self.assertLess(b, 60)
     def test_small_thumbnail_scaled_up(self):
         import creality_touchscreen_klipperui as k
         img = Image.new('RGB', (32, 32), (200, 40, 40))
@@ -425,6 +449,63 @@ class UITest(unittest.TestCase):
         r, g, b = out.convert('RGB').getpixel((10, ui.THUMB_SIZE // 2))
         self.assertGreater(r, 150)
         self.assertIn('300x300', reason)
+    def _fresh_not_ready(self, message, port_exists):
+        import creality_touchscreen
+        self.printer.handlers.clear()
+        self.printer.get_state_message = lambda: (message, 'startup')
+        port = os.path.join(self.tmp, 'ttyUSB0')
+        if port_exists:
+            with open(port, 'w') as f:
+                f.write('')
+        self.printer.objects['configfile'].status['settings']['mcu'] = {
+            'serial': port}
+        ts = creality_touchscreen.load_config(
+            Config(self.printer, {'layout': 'klipper'}))
+        self.mcu.config_cbs[-1]()
+        return ts
+    def test_auto_restart_when_board_returns(self):
+        self._fresh_not_ready("Printer is not ready\nmcu 'mcu': Unable to "
+                              "connect", port_exists=True)
+        n = len(self.gcode.scripts)
+        self.run_for(16.)
+        self.assertEqual(self.gcode.scripts[n:], ['FIRMWARE_RESTART'])
+        # Backs off instead of restarting constantly
+        self.run_for(5.)
+        self.assertEqual(len(self.gcode.scripts), n + 1)
+    def test_no_restart_while_printer_off(self):
+        self._fresh_not_ready("Printer is not ready\nmcu 'mcu': Unable to "
+                              "connect", port_exists=False)
+        n = len(self.gcode.scripts)
+        self.run_for(40.)
+        self.assertEqual(len(self.gcode.scripts), n)
+    def test_no_restart_for_config_errors(self):
+        self._fresh_not_ready("Option 'foo' is not valid in section 'bar'",
+                              port_exists=True)
+        n = len(self.gcode.scripts)
+        self.run_for(40.)
+        self.assertEqual(len(self.gcode.scripts), n)
+    def test_lost_communication_shutdown_restarts(self):
+        port = os.path.join(self.tmp, 'ttyUSB0')
+        with open(port, 'w') as f:
+            f.write('')
+        self.printer.objects['configfile'].status['settings']['mcu'] = {
+            'serial': port}
+        self.printer.shutdown = True
+        self.printer.get_state_message = lambda: (
+            "Lost communication with MCU 'mcu'", 'shutdown')
+        self.printer.handlers['klippy:shutdown']()
+        n = len(self.gcode.scripts)
+        self.run_for(10.)
+        self.assertEqual(self.gcode.scripts[n:], ['FIRMWARE_RESTART'])
+    def test_thumbnail_hidden_while_loading(self):
+        self.tap_key(ui.K_FILES)
+        self.mcu.sent[:] = []
+        self.ts._show_file(0)
+        self.printer.reactor.run(15.)
+        frames = b''.join(self.mcu.sent)
+        hide = bytes([0x5A, 0xA5, 0x07, 0x82, 0xB0, 0x00, 0, 0, 0, 0])
+        first_data = bytes([0x82, 0xB0, 0x02])
+        self.assertLess(frames.index(hide), frames.index(first_data))
     def test_every_button_is_handled(self):
         # Every key code in the firmware reaches a handler without error
         keys = set(t[6] for t in self.sim.touches)

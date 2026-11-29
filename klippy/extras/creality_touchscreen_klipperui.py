@@ -133,11 +133,24 @@ def read_metadata(path):
         except Exception:
             pass
         i += 1
-    if not thumbs:
-        thumbs = moonraker_thumbnails(path)
+    # Moonraker's .thumbs folder often has a bigger picture than the file
+    # (e.g. the 300x300 snapshot Cura uploads alongside the G-code)
+    thumbs += moonraker_thumbnails(path)
     return est, filament, thumbs
 
-MOONRAKER_THUMB = re.compile(r'-(\d+)x(\d+)\.(png|jpg|jpeg)$', re.IGNORECASE)
+MOONRAKER_THUMB = re.compile(r'(?:-(\d+)x(\d+))?\.(png|jpg|jpeg)$',
+                             re.IGNORECASE)
+
+def image_size(data):
+    """Width/height of a PNG or JPEG without decoding it."""
+    if data[:8] == b'\x89PNG\r\n\x1a\n' and len(data) >= 24:
+        return (int.from_bytes(data[16:20], 'big'),
+                int.from_bytes(data[20:24], 'big'))
+    try:
+        from PIL import Image
+        return Image.open(io.BytesIO(data)).size
+    except Exception:
+        return (0, 0)
 
 def moonraker_thumbnails(path):
     """Thumbnails Moonraker already extracted to <dir>/.thumbs/."""
@@ -149,7 +162,7 @@ def moonraker_thumbnails(path):
     except OSError:
         return found
     for name in names:
-        if not name.startswith(base + '-'):
+        if not name.startswith(base):
             continue
         m = MOONRAKER_THUMB.search(name)
         if not m or name[:m.start()] != base:
@@ -160,7 +173,10 @@ def moonraker_thumbnails(path):
         except OSError:
             continue
         fmt = 'PNG' if m.group(3).lower() == 'png' else 'JPG'
-        found.append((int(m.group(1)), int(m.group(2)), fmt, data))
+        w, h = image_size(data)
+        if not w:
+            continue
+        found.append((w, h, fmt, data))
     return found
 
 def make_thumbnail_jpeg(thumbs, size, background):
@@ -274,6 +290,12 @@ class KlipperUI:
         # If Klipper hasn't become ready this long after starting, show
         # the error page with a Restart button instead of the boot logo.
         self.ready_timeout = config.getfloat('ready_timeout', 10., minval=3.)
+        # Klipper stays stopped after the printer was switched off (or was
+        # off when Klipper started). Restart it when the board is back.
+        self.auto_restart = config.getboolean('auto_restart', True)
+        self.restart_tries = 0
+        self.next_restart = 0.
+        self.watch_timer = self.reactor.register_timer(self._watch_mcu)
         self.boot_timer = self.reactor.register_timer(
             self._boot_timeout, self.reactor.monotonic() + self.ready_timeout)
         self.printer.register_event_handler("klippy:connect", self._connect)
@@ -394,9 +416,45 @@ class KlipperUI:
         # The printer board is talking again (e.g. after a restart):
         # show the boot page until Klipper is ready.
         self.show(ui.P_BOOT)
+    # ------------------------------------------------- automatic restart
+    RESTART_MESSAGES = ('Unable to connect', 'Lost communication',
+                        'Unable to open', 'Timeout on connect')
+    def _needs_restart(self):
+        msg = self.printer.get_state_message()[0]
+        return any(m in msg for m in self.RESTART_MESSAGES)
+    def _mcu_ports(self):
+        ports = []
+        cfg = self._lookup('configfile')
+        if cfg is None:
+            return ports
+        for section, opts in cfg.get_status(None).get('settings', {}).items():
+            if (section == 'mcu' or section.startswith('mcu ')) and \
+                    isinstance(opts, dict) and opts.get('serial'):
+                ports.append(opts['serial'])
+        return ports
+    def _watch_mcu(self, eventtime):
+        if self.ready and not self.printer.is_shutdown():
+            return self.reactor.NEVER
+        if not self.auto_restart or not self._needs_restart():
+            return eventtime + 5.
+        if eventtime < self.next_restart:
+            return eventtime + 2.
+        missing = [p for p in self._mcu_ports() if not os.path.exists(p)]
+        if missing:
+            # Printer still off (USB port gone) - keep waiting
+            return eventtime + 2.
+        self.restart_tries += 1
+        delay = min(120., 15. * (2 ** min(self.restart_tries - 1, 3)))
+        self.next_restart = eventtime + delay
+        logging.info("touchscreen: printer board looks available again -"
+                     " FIRMWARE_RESTART (try %d)", self.restart_tries)
+        self.reactor.register_callback(
+            lambda e: self.run('FIRMWARE_RESTART'))
+        return eventtime + 2.
     def _boot_timeout(self, eventtime):
         if self.ready or self.printer.is_shutdown():
             return self.reactor.NEVER
+        self.reactor.update_timer(self.watch_timer, self.reactor.NOW)
         msg = self.printer.get_state_message()[0]
         lines = [l.strip() for l in msg.split('\n') if l.strip()]
         if len(lines) > 1 and lines[0].startswith('Printer is not ready'):
@@ -412,7 +470,9 @@ class KlipperUI:
         return eventtime + 5.
     def _ready(self):
         self.ready = True
+        self.restart_tries = 0
         self.reactor.update_timer(self.boot_timer, self.reactor.NEVER)
+        self.reactor.update_timer(self.watch_timer, self.reactor.NEVER)
         self.last_state = None
         self._load_screws()
         self.set_text(ui.T_STATUS, self.machine_name)
@@ -431,6 +491,8 @@ class KlipperUI:
                                     vp & 0xFF, 0x01]))
     def _shutdown(self):
         self.reactor.update_timer(self.boot_timer, self.reactor.NEVER)
+        self.reactor.update_timer(self.watch_timer,
+                                  self.reactor.monotonic() + 5.)
         msg = self.printer.get_state_message()[0].strip().split('\n')[0]
         first, second = msg, ''
         if ': ' in msg[:34]:
@@ -600,6 +662,9 @@ class KlipperUI:
         if not jpeg:
             self.link.write_words(ui.VP_THUMB, [0, 0])
             return
+        # Hide the old picture first, otherwise the screen keeps redrawing
+        # it from half-overwritten data while the new one arrives
+        self.link.write_words(ui.VP_THUMB, [0, 0])
         data = jpeg + (b'\x00' if len(jpeg) % 2 else b'')
         for off in range(0, len(data), THUMB_CHUNK):
             self.link.write_raw(ui.VP_THUMB + 2 + off // 2,
