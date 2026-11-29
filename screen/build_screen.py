@@ -153,14 +153,21 @@ def build(outdir):
         f.write(touch)
     with open(os.path.join(dwin, '14ShowFile.bin'), 'wb') as f:
         f.write(show)
-    shutil.copy(os.path.join(ASSETS, '22_Config.bin'), dwin)
+    # 22_Config.bin holds the screen's start-up variable values (2 bytes
+    # per VP address). Store our layout version in it.
+    with open(os.path.join(ASSETS, '22_Config.bin'), 'rb') as f:
+        config22 = bytearray(f.read())
+    struct.pack_into('>H', config22, 2 * ui.VP_SCREEN_VERSION,
+                     ui.SCREEN_VERSION)
+    with open(os.path.join(dwin, '22_Config.bin'), 'wb') as f:
+        f.write(config22)
     shutil.copy(os.path.join(ASSETS, '0_DWIN_ASC.HZK'), dwin)
     with open(os.path.join(priv, 'bin', '13.bin'), 'wb') as f:
         f.write(touch)
     with open(os.path.join(priv, 'bin', '14.bin'), 'wb') as f:
         f.write(show)
-    shutil.copy(os.path.join(ASSETS, '22_Config.bin'),
-                os.path.join(priv, 'bin', '22.bin'))
+    with open(os.path.join(priv, 'bin', '22.bin'), 'wb') as f:
+        f.write(config22)
     with open(os.path.join(priv, 'config.txt'), 'w') as f:
         f.write('R1=07; 115200\nR2=6C;\nR6=40; BL ON(0x00~0x40)\n'
                 'R7=06; BL OFF(0x00~0x40)\nR8=12C; TIME\n')

@@ -105,6 +105,12 @@ class UITest(unittest.TestCase):
         for chunk in self.mcu.sent:
             self.sim.feed(chunk)
         self.mcu.sent[:] = []
+        while self.sim.replies:
+            self.mcu.rx_cb({'data': self.sim.replies.pop(0), 'flags': 0})
+            self.printer.reactor.run(0.5)
+            for chunk in self.mcu.sent:
+                self.sim.feed(chunk)
+            self.mcu.sent[:] = []
     def tap_key(self, key):
         self.run_for(0.5)
         for k, x, y in self.sim.keys_on_page():
@@ -299,7 +305,31 @@ class UITest(unittest.TestCase):
         ps.update(state='complete', print_duration=600)
         self.run_for(1.)
         self.assertEqual(self.text(ui.T_DLG_TITLE), 'Print finished')
+        self.assertEqual(self.text(ui.T_DLG_LEFT), 'Print again')
+        self.assertEqual(self.text(ui.T_DLG_RIGHT), 'Done')
+        self.shot('16_finished')
+        self.tap_key(ui.K_DLG_LEFT)
+        self.assertEqual(self.gcode.scripts[-1],
+                         'SDCARD_PRINT_FILE FILENAME="cube.gcode"')
+    def test_one_button_notice(self):
+        self.assertEqual(self.ts.screen_version, ui.SCREEN_VERSION)
+        self.ts.cmd_TOUCHSCREEN_MESSAGE(type('G', (), {
+            'get': lambda s, n, d=None: {'TITLE': 'Hello',
+                                         'MSG': 'Filament is low'}.get(n, d)
+        })())
+        self.run_for(1.)
+        self.assertEqual(self.sim.page, ui.P_NOTICE)
+        self.assertEqual(self.text(ui.T_DLG_MSG1), 'Filament is low')
+        self.shot('17_notice')
         self.tap_key(ui.K_DLG_RIGHT)
+        self.assertEqual(self.sim.page, ui.P_HOME)
+    def test_one_button_on_old_screen_firmware(self):
+        self.ts.screen_version = 0
+        self.ts.dialog('Error', 'x', '', '', 'OK', None, self.ts.home_page)
+        self.run_for(1.)
+        self.assertEqual(self.sim.page, ui.P_DIALOG)
+        self.assertEqual(self.text(ui.T_DLG_LEFT), 'OK')
+        self.tap_key(ui.K_DLG_LEFT)
         self.assertEqual(self.sim.page, ui.P_HOME)
     def test_error_page(self):
         self.printer.shutdown = True

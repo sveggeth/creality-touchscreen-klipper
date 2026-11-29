@@ -17,6 +17,11 @@ class ScreenSim:
         self.mem = [0] * 0x10000
         self.page = 0
         self.rx = bytearray()
+        self.replies = []
+        # Start-up variable values (2 bytes per VP)
+        init = open(os.path.join(dwin_set, '22_Config.bin'), 'rb').read()
+        for vp in range(0x10000):
+            self.mem[vp] = init[2 * vp] << 8 | init[2 * vp + 1]
         show = open(os.path.join(dwin_set, '14ShowFile.bin'), 'rb').read()
         self.descs = {}
         for p in range(show[9] + 1):
@@ -48,6 +53,16 @@ class ScreenSim:
                 break
             frame = bytes(self.rx[:3 + n])
             del self.rx[:3 + n]
+            if frame[3] == 0x83:
+                vp = frame[4] << 8 | frame[5]
+                count = frame[6]
+                reply = bytearray([0x5A, 0xA5, 4 + 2 * count, 0x83,
+                                   frame[4], frame[5], count])
+                for i in range(count):
+                    reply += bytes([self.mem[vp + i] >> 8,
+                                    self.mem[vp + i] & 0xFF])
+                self.replies.append(bytes(reply))
+                continue
             if frame[3] != 0x82:
                 continue
             addr = frame[4] << 8 | frame[5]

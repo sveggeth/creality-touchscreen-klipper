@@ -286,6 +286,7 @@ class KlipperUI:
             'TOUCHSCREEN_THUMBNAIL_INFO', self.cmd_TOUCHSCREEN_THUMBNAIL_INFO,
             desc="Report the thumbnail found in a G-code file")
         self.thumb_reason = ''
+        self.screen_version = 0
     # ---------------------------------------------------------- helpers
     def _lookup(self, name):
         return self.printer.lookup_object(name, None)
@@ -347,10 +348,18 @@ class KlipperUI:
         self.set_text(ui.T_DLG_TITLE, title)
         self.set_text(ui.T_DLG_MSG1, msg1)
         self.set_text(ui.T_DLG_MSG2, msg2)
+        one_button = not left and on_left is None
+        if one_button and self.screen_version < 2:
+            # Older screen firmware has no one-button page: show the
+            # same button twice rather than an empty grey one
+            left, on_left = right, on_right
         self.set_text(ui.T_DLG_LEFT, left)
         self.set_text(ui.T_DLG_RIGHT, right)
         self.dialog_actions = (on_left, on_right)
-        self.show(ui.P_DIALOG)
+        if one_button and self.screen_version >= 2:
+            self.show(ui.P_NOTICE)
+        else:
+            self.show(ui.P_DIALOG)
     def home_page(self):
         state = self._state()
         if state == 'printing':
@@ -402,8 +411,14 @@ class KlipperUI:
         for i in range(4):
             self.set_text(ui.T_SCREW_FL + i, '')
         self.link.write_words(ui.VP_THUMB, [0, 0])
+        self.request_screen_version()
         self.show(ui.P_HOME)
         self.reactor.update_timer(self.status_timer, self.reactor.NOW)
+    def request_screen_version(self):
+        # Ask the screen for the layout version stored in its firmware
+        vp = ui.VP_SCREEN_VERSION
+        self.link.send_frame(bytes([0x5A, 0xA5, 0x04, 0x83, vp >> 8,
+                                    vp & 0xFF, 0x01]))
     def _shutdown(self):
         self.reactor.update_timer(self.boot_timer, self.reactor.NEVER)
         msg = self.printer.get_state_message()[0].strip().split('\n')[0]
@@ -529,10 +544,13 @@ class KlipperUI:
             if self.page in (ui.P_PRINTING, ui.P_HOME, ui.P_BUSY):
                 self.show(ui.P_PAUSED)
         elif new == 'complete' and old in ('printing', 'paused'):
-            self.dialog('Print finished', self._display_name(
-                ps.get('filename') or ''), 'Took ' + fmt_duration(
-                    ps.get('print_duration', 0)), '', 'OK',
-                None, self.home_page)
+            name = ps.get('filename') or ''
+            def again():
+                self.selected = name
+                self._start_print()
+            self.dialog('Print finished', self._display_name(name),
+                        'Took ' + fmt_duration(ps.get('print_duration', 0)),
+                        'Print again', 'Done', again, self.home_page)
         elif new in ('cancelled', 'error', 'standby') and old in (
                 'printing', 'paused'):
             if new == 'error':
@@ -623,6 +641,11 @@ class KlipperUI:
         self._send_thumbnail(self.selected, thumbs)
     # ---------------------------------------------------------- keys
     def _on_key(self, addr, words):
+        if addr == ui.VP_SCREEN_VERSION:
+            self.screen_version = words[0]
+            logging.info("touchscreen: screen firmware layout version %d",
+                         self.screen_version)
+            return
         if addr != ui.VP_KEY:
             return
         if not self.ready:

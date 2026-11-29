@@ -141,7 +141,8 @@ printer's). You can always go back to Creality's.
 <tr>
 <td align="center"><img src="docs/screenshots/nozzle_change.png" width="200"><br>Nozzle change</td>
 <td align="center"><img src="docs/screenshots/error.png" width="200"><br>Error / restart</td>
-<td></td><td></td>
+<td align="center"><img src="docs/screenshots/print_finished.png" width="200"><br>Print finished</td>
+<td></td>
 </tr>
 </table>
 
@@ -172,6 +173,10 @@ printer's). You can always go back to Creality's.
    screen needs Creality's newer screen runtime: flash Creality's latest
    S1 Pro screen firmware once (it includes `firmware.zlib`), then flash
    these folders again. Everything else works without it.
+
+**After updating this project**, flash `screen_firmware` again if it
+changed (the release notes / commit message will say so). The plugin works
+with older screen files too, but new pages only appear after flashing.
 
 **To go back to Creality's screen:** download the Ender-3 S1 Pro firmware
 from Creality's website, flash its `private` and `DWIN_SET` folders the

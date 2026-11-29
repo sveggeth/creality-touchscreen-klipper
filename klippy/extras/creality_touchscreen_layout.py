@@ -28,12 +28,16 @@ VP_NUM = 0x5100              # numbers (2 words each)
 VP_TEXT = 0x5200             # text fields (32 words / 64 chars each)
 TEXT_WORDS = 0x20
 VP_THUMB = 0xB000            # JPEG thumbnail buffer
+# Version of the screen firmware layout, stored in the screen's start-up
+# variable file so the plugin can ask which pages the screen has.
+VP_SCREEN_VERSION = 0x5F00
+SCREEN_VERSION = 2           # 2: adds P_NOTICE (one-button message)
 THUMB_SIZE = 280
 
 # Page numbers
 P_BOOT, P_HOME, P_PRINTING, P_PAUSED, P_FILES, P_FILE, P_TEMPS, \
     P_FILAMENT, P_OPTIONS, P_PROBE, P_DIALOG, P_BUSY, P_ERROR, \
-    P_CAL, P_CAL_FL, P_CAL_FR, P_CAL_BR, P_CAL_BL = range(18)
+    P_CAL, P_CAL_FL, P_CAL_FR, P_CAL_BR, P_CAL_BL, P_NOTICE = range(19)
 # P_PROBE is the calibrate page with the centre (probe) point active
 
 # Number fields
@@ -399,6 +403,19 @@ PAGES[P_DIALOG] = [
          'center'),
 ]
 
+PAGES[P_NOTICE] = [
+    Panel(24, 200, 432, 400, PANEL, 20, LINE),
+    Text(text(T_DLG_TITLE), 24, 236, 432, 44, 32, TEXT, 'Print finished', 30,
+         'center'),
+    Text(text(T_DLG_MSG1), 40, 310, 400, 34, 22, DIM,
+         'benchy_0.2mm_PLA', 36, 'center'),
+    Text(text(T_DLG_MSG2), 40, 346, 400, 34, 22, DIM,
+         'Took 1h 52m', 36, 'center'),
+    Button(K_DLG_RIGHT, 120, 476, 240, 96, color=RED),
+    Text(text(T_DLG_RIGHT), 120, 506, 240, 36, 26, TEXT, 'OK', 14,
+         'center'),
+]
+
 PAGES[P_BUSY] = [
     Icon('hourglass', 200, 280, 80, RED),
     Text(text(T_BUSY), 16, 400, 448, 44, 30, TEXT, 'Homing…', 34,
@@ -423,7 +440,8 @@ PAGE_NAMES = {P_BOOT: 'boot', P_HOME: 'home', P_PRINTING: 'printing',
               P_OPTIONS: 'options', P_PROBE: 'probe', P_DIALOG: 'dialog',
               P_BUSY: 'busy', P_ERROR: 'error', P_CAL: 'level',
               P_CAL_FL: 'level_fl', P_CAL_FR: 'level_fr',
-              P_CAL_BR: 'level_br', P_CAL_BL: 'level_bl'}
+              P_CAL_BR: 'level_br', P_CAL_BL: 'level_bl',
+              P_NOTICE: 'notice'}
 
 def CAL_PAGES():
     return (P_CAL, P_CAL_FL, P_CAL_FR, P_CAL_BR, P_CAL_BL, P_PROBE)
