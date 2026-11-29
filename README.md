@@ -48,8 +48,8 @@ the ARM compiler.
    cd ~
    git clone https://github.com/sveggeth/creality-touchscreen-klipper.git
    cd creality-touchscreen-klipper
-   ./install.sh          # STM32F401 board (most S1 Pro / S1 Plus)
-   # ./install.sh f103   # STM32F103 boards
+   bash install.sh          # STM32F401 board (most S1 Pro / S1 Plus)
+   # bash install.sh f103   # STM32F103 boards
    ```
 
    This links the plugin into `~/klipper` and builds the printer firmware.
@@ -247,10 +247,10 @@ update (an "MCU Protocol error" or version warning), rebuild and reflash:
 
 ```bash
 cd ~/creality-touchscreen-klipper
-./install.sh
+bash install.sh
 ```
 
-(`./install.sh` is in `~/creality-touchscreen-klipper`.) Then flash
+(`install.sh` is in `~/creality-touchscreen-klipper`.) Then flash
 `touchscreen_firmware/STM32F4_UPDATE/firmware.bin` as before.
 Don't build the firmware with plain `make menuconfig` / `make` in
 `~/klipper`: that leaves out the screen bridge, and the screen goes blank.
@@ -271,7 +271,8 @@ Don't build the firmware with plain `make menuconfig` / `make` in
 
 ```
 install.sh / uninstall.sh       add or remove the patch, build firmware
-scripts/patch_klipper.sh        copies files and edits Kconfig/Makefile
+scripts/patch_klipper.sh        links the plugin into Klipper (no rebuild)
+scripts/build_firmware.sh       builds the printer firmware with the screen bridge
 src/stm32/screen_uart.c         mainboard firmware addition
 klippy/extras/creality_touchscreen*.py  Klipper plugin (stock + Klipper layouts)
 screen_firmware/                ready-to-flash screen files (private, DWIN_SET)
