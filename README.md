@@ -93,7 +93,7 @@ the ARM compiler.
    firmware, the screen shows a progress bar, beeps, and lands on the home
    page.
 
-## Klipper-style screen (optional)
+## Klipper-style screen 
 
 Instead of Creality's menus, the screen can run a simpler Klipper-style
 layout:
