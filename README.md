@@ -1,6 +1,4 @@
-# Stock touchscreen update for the Ender-3 S1 Pro on Klipper
-
-[buy me a coffee](https://buymeacoffee.com/sveggeth)
+# Stock touchscreen for the Ender-3 S1 Pro on Klipper
 
 This brings the stock Creality touchscreen back to life under Klipper. The
 screen stays plugged into the printer's mainboard, exactly as it is now. No
@@ -179,8 +177,11 @@ printer's). You can always go back to Creality's.
 from Creality's website, flash its `private` and `DWIN_SET` folders the
 same way, and set `layout: stock` (or remove the line).
 
-Thumbnails come from the G-code file. Turn on thumbnails in your slicer at
-300x300, PNG or JPG; Mainsail's recommended slicer settings already do this.
+Thumbnails come from the G-code file (PrusaSlicer, OrcaSlicer, SuperSlicer,
+Cura with the Moonraker thumbnail script, and Creality Print formats), or from
+the copies Moonraker keeps in `gcodes/.thumbs`. Turn on thumbnails in your
+slicer at 300x300 PNG. Mainsail's recommended slicer settings already do
+this.
 
 ### Klipper-style layout options
 
@@ -269,6 +270,10 @@ then `SAVE_CONFIG`, or set `save_zoffset_gcode`.
 - `TOUCHSCREEN_DEBUG ENABLE=1`: log every byte to and from the screen in
   `klippy.log`
 - `TOUCHSCREEN_BEEP`
+- `TOUCHSCREEN_THUMBNAIL_TEST`: show a test picture where thumbnails go
+  (Klipper-style layout)
+- `TOUCHSCREEN_THUMBNAIL_INFO [FILE=name.gcode]`: say which thumbnails a
+  file has and why one would or wouldn't show
 
 ## Updating Klipper later
 

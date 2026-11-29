@@ -69,8 +69,13 @@ FILAMENT_PATTERNS = [
     re.compile(r';Filament used:\s*([\d.]+)m'),
     re.compile(r';\s*total filament used \[g\]\s*=\s*([\d.]+)'),
 ]
+# PrusaSlicer/Orca/SuperSlicer/Cura: "; thumbnail[_PNG|_JPG|_QOI] begin WxH n"
+# Creality Print / Creality slicer:   "; png begin W*H n ..." / "; jpg begin"
 THUMB_BEGIN = re.compile(
-    r';\s*thumbnail(?:_(JPG|QOI|PNG))?\s+begin\s+(\d+)x(\d+)\s+(\d+)')
+    r';\s*(?:thumbnail(?:_(JPG|QOI|PNG))?|(png|jpg))\s+begin\s+'
+    r'(\d+)\s*[x*]\s*(\d+)', re.IGNORECASE)
+THUMB_END = re.compile(r';\s*(?:thumbnail(?:_\w+)?|png|jpg)\s+end',
+                       re.IGNORECASE)
 
 def parse_dhms(text):
     total = 0
@@ -114,36 +119,75 @@ def read_metadata(path):
         if not m:
             i += 1
             continue
-        fmt = (m.group(1) or 'PNG').upper()
-        w, h = int(m.group(2)), int(m.group(3))
+        fmt = (m.group(1) or m.group(2) or 'PNG').upper()
+        w, h = int(m.group(3)), int(m.group(4))
         data = []
         i += 1
-        while i < len(lines) and 'thumbnail' not in lines[i]:
+        while i < len(lines) and not THUMB_END.match(lines[i].strip()):
             data.append(lines[i].strip().lstrip(';').strip())
             i += 1
         try:
-            thumbs.append((w, h, fmt, base64.b64decode(''.join(data))))
+            raw = ''.join(data)
+            raw += '=' * (-len(raw) % 4)
+            thumbs.append((w, h, fmt, base64.b64decode(raw)))
         except Exception:
             pass
         i += 1
+    if not thumbs:
+        thumbs = moonraker_thumbnails(path)
     return est, filament, thumbs
+
+MOONRAKER_THUMB = re.compile(r'-(\d+)x(\d+)\.(png|jpg|jpeg)$', re.IGNORECASE)
+
+def moonraker_thumbnails(path):
+    """Thumbnails Moonraker already extracted to <dir>/.thumbs/."""
+    folder = os.path.join(os.path.dirname(path), '.thumbs')
+    base = os.path.splitext(os.path.basename(path))[0]
+    found = []
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return found
+    for name in names:
+        if not name.startswith(base + '-'):
+            continue
+        m = MOONRAKER_THUMB.search(name)
+        if not m or name[:m.start()] != base:
+            continue
+        try:
+            with open(os.path.join(folder, name), 'rb') as f:
+                data = f.read()
+        except OSError:
+            continue
+        fmt = 'PNG' if m.group(3).lower() == 'png' else 'JPG'
+        found.append((int(m.group(1)), int(m.group(2)), fmt, data))
+    return found
 
 def make_thumbnail_jpeg(thumbs, size, background):
     """Pick the best thumbnail and convert it to a baseline JPEG."""
+    jpeg, reason = thumbnail_jpeg_reason(thumbs, size, background)
+    return jpeg
+
+def thumbnail_jpeg_reason(thumbs, size, background):
     try:
         from PIL import Image
     except ImportError:
-        return None
+        return None, ("Pillow isn't installed for Klipper - run"
+                      " ~/klippy-env/bin/pip install pillow")
+    if not thumbs:
+        return None, ("the file has no thumbnail - turn on thumbnails"
+                      " (e.g. 300x300 PNG) in your slicer")
     usable = [t for t in thumbs if t[2] in ('PNG', 'JPG')]
     if not usable:
-        return None
+        return None, ("only %s thumbnails found - set the slicer's"
+                      " thumbnail format to PNG" % (thumbs[0][2],))
     # Prefer the smallest one that is at least our size, else the largest
     usable.sort(key=lambda t: t[0] * t[1])
     pick = next((t for t in usable if t[0] >= size), usable[-1])
     try:
         img = Image.open(io.BytesIO(pick[3])).convert('RGBA')
-    except Exception:
-        return None
+    except Exception as e:
+        return None, "couldn't read the thumbnail (%s)" % (e,)
     img.thumbnail((size, size))
     canvas = Image.new('RGB', (size, size), background)
     canvas.paste(img, ((size - img.width) // 2, (size - img.height) // 2),
@@ -155,8 +199,9 @@ def make_thumbnail_jpeg(thumbs, size, background):
                     progressive=False)
         # Must fit in the screen's memory above VP_THUMB
         if out.tell() <= (0x10000 - ui.VP_THUMB - 2) * 2:
-            return out.getvalue()
-    return None
+            return out.getvalue(), "sent %dx%d thumbnail as %d byte JPEG" % (
+                pick[0], pick[1], out.tell())
+    return None, "thumbnail too large for the screen's memory"
 
 
 ######################################################################
@@ -237,6 +282,10 @@ class KlipperUI:
         self.gcode.register_command(
             'TOUCHSCREEN_THUMBNAIL_TEST', self.cmd_TOUCHSCREEN_THUMBNAIL_TEST,
             desc="Show a test picture where thumbnails go")
+        self.gcode.register_command(
+            'TOUCHSCREEN_THUMBNAIL_INFO', self.cmd_TOUCHSCREEN_THUMBNAIL_INFO,
+            desc="Report the thumbnail found in a G-code file")
+        self.thumb_reason = ''
     # ---------------------------------------------------------- helpers
     def _lookup(self, name):
         return self.printer.lookup_object(name, None)
@@ -517,7 +566,9 @@ class KlipperUI:
         if self.thumb_for == name:
             return
         self.thumb_for = name
-        jpeg = make_thumbnail_jpeg(thumbs, ui.THUMB_SIZE, ui.PANEL)
+        jpeg, reason = thumbnail_jpeg_reason(thumbs, ui.THUMB_SIZE, ui.PANEL)
+        self.thumb_reason = reason
+        logging.info("touchscreen: thumbnail for %s: %s", name, reason)
         if not jpeg:
             self.link.write_words(ui.VP_THUMB, [0, 0])
             return
@@ -1000,6 +1051,29 @@ class KlipperUI:
         self._send_thumbnail('__test__', [(size, size, 'PNG',
                                            buf.getvalue())])
         gcmd.respond_info("Sent a test picture to the screen's file page.")
+    def cmd_TOUCHSCREEN_THUMBNAIL_INFO(self, gcmd):
+        name = gcmd.get('FILE', None)
+        if name is None:
+            name = (self._status('print_stats').get('filename')
+                    or self.selected)
+            if not name:
+                self._scan_files()
+                name = self.files[0] if self.files else None
+        if not name:
+            raise gcmd.error("No G-code files found")
+        path = self._sd_path(name)
+        if path is None or not os.path.exists(path):
+            raise gcmd.error("Can't find %s" % (name,))
+        est, filament, thumbs = read_metadata(path)
+        lines = ["File: %s" % (name,)]
+        if thumbs:
+            lines.append("Thumbnails: " + ", ".join(
+                "%dx%d %s" % (w, h, fmt) for w, h, fmt, d in thumbs))
+        else:
+            lines.append("Thumbnails: none found in the file or .thumbs")
+        jpeg, reason = thumbnail_jpeg_reason(thumbs, ui.THUMB_SIZE, ui.PANEL)
+        lines.append("Result: " + reason)
+        gcmd.respond_info("\n".join(lines))
     def cmd_TOUCHSCREEN_MESSAGE(self, gcmd):
         title = gcmd.get('TITLE', 'Message')
         msg = gcmd.get('MSG', '')

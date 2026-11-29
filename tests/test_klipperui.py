@@ -166,8 +166,15 @@ class UITest(unittest.TestCase):
         self.shot('04_printing')
     def test_pause_resume_cancel(self):
         ps = self.printer.objects['print_stats'].status
-        ps['state'] = 'printing'
-        self.run_for(1.)
+        ps.update(state='printing', filename='benchy_0.2mm_PLA.gcode',
+                  print_duration=1500.)
+        ps['info'] = {'total_layer': 120, 'current_layer': 18}
+        self.printer.objects['virtual_sdcard'].status['progress'] = 0.21
+        self.printer.objects['extruder'].status.update(temperature=215.,
+                                                       target=215.)
+        self.printer.objects['heater_bed'].status.update(temperature=60.,
+                                                         target=60.)
+        self.run_for(10.)
         self.tap_key(ui.K_PAUSE)
         self.assertEqual(self.gcode.scripts[-1], 'PAUSE')
         ps['state'] = 'paused'
@@ -337,6 +344,44 @@ class UITest(unittest.TestCase):
     def test_ready_in_time_no_error(self):
         self.run_for(15.)
         self.assertEqual(self.sim.page, ui.P_HOME)
+    def test_thumbnail_formats(self):
+        import creality_touchscreen_klipperui as k
+        sd = self.printer.objects['virtual_sdcard'].sdcard_dirname
+        img = Image.new('RGB', (200, 200), (10, 200, 30))
+        buf = io.BytesIO()
+        img.save(buf, 'PNG')
+        b64 = base64.b64encode(buf.getvalue()).decode()
+        # Creality Print style block
+        with open(os.path.join(sd, 'creality.gcode'), 'w') as f:
+            f.write('; png begin 200*200 %d 3 177 300\n' % len(b64))
+            for i in range(0, len(b64), 76):
+                f.write('; ' + b64[i:i + 76] + '\n')
+            f.write('; png end\nG28\n')
+        est, fil, thumbs = k.read_metadata(os.path.join(sd, 'creality.gcode'))
+        self.assertEqual([(t[0], t[1], t[2]) for t in thumbs],
+                         [(200, 200, 'PNG')])
+        # Moonraker .thumbs fallback
+        os.makedirs(os.path.join(sd, '.thumbs'))
+        img.save(os.path.join(sd, '.thumbs', 'cube-300x300.png'))
+        img.save(os.path.join(sd, '.thumbs', 'cube_2-300x300.png'))
+        est, fil, thumbs = k.read_metadata(os.path.join(sd, 'cube.gcode'))
+        self.assertEqual([(t[0], t[1]) for t in thumbs], [(300, 300)])
+        # Diagnostic command
+        out = []
+        class G:
+            def get(self, n, d=None):
+                return 'cube.gcode' if n == 'FILE' else d
+            def respond_info(self, m):
+                out.append(m)
+            def error(self, m):
+                return Exception(m)
+        self.ts.cmd_TOUCHSCREEN_THUMBNAIL_INFO(G())
+        self.assertIn('Thumbnails: 300x300 PNG', out[0])
+        self.assertIn('Result: sent 300x300 thumbnail', out[0])
+        out[:] = []
+        G.get = lambda self, n, d=None: 'tag.gcode' if n == 'FILE' else d
+        self.ts.cmd_TOUCHSCREEN_THUMBNAIL_INFO(G())
+        self.assertIn('no thumbnail', out[0])
     def test_every_button_is_handled(self):
         # Every key code in the firmware reaches a handler without error
         keys = set(t[6] for t in self.sim.touches)
