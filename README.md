@@ -5,6 +5,11 @@ screen stays plugged into the printer's mainboard, exactly as it is now. No
 rewiring is needed, and it works with the DWIN and DACAI versions of the
 screen.
 
+![Klipper-style screen layout](docs/screenshots/overview.png)
+
+*The optional Klipper-style layout. Images are rendered from the actual
+screen firmware files by the project's screen simulator.*
+
 ## How it works
 
 - **Printer firmware** (`src/stm32/screen_uart.c`): a small addition to
@@ -111,6 +116,34 @@ layout:
 
 This needs new firmware on the screen itself (a different SD card from the
 printer's). You can always go back to Creality's.
+
+### Screens
+
+<table>
+<tr>
+<td align="center"><img src="docs/screenshots/home.png" width="200"><br>Home</td>
+<td align="center"><img src="docs/screenshots/printing.png" width="200"><br>Printing</td>
+<td align="center"><img src="docs/screenshots/paused.png" width="200"><br>Paused</td>
+<td align="center"><img src="docs/screenshots/cancel_dialog.png" width="200"><br>Cancel confirmation</td>
+</tr>
+<tr>
+<td align="center"><img src="docs/screenshots/files.png" width="200"><br>Files</td>
+<td align="center"><img src="docs/screenshots/print_file.png" width="200"><br>Print a file</td>
+<td align="center"><img src="docs/screenshots/temperature.png" width="200"><br>Temperature</td>
+<td align="center"><img src="docs/screenshots/filament.png" width="200"><br>Filament</td>
+</tr>
+<tr>
+<td align="center"><img src="docs/screenshots/options.png" width="200"><br>Options</td>
+<td align="center"><img src="docs/screenshots/level.png" width="200"><br>Level &amp; Z offset</td>
+<td align="center"><img src="docs/screenshots/level_screw.png" width="200"><br>Paper test at a screw</td>
+<td align="center"><img src="docs/screenshots/probe_calibrate.png" width="200"><br>Probe Z offset</td>
+</tr>
+<tr>
+<td align="center"><img src="docs/screenshots/nozzle_change.png" width="200"><br>Nozzle change</td>
+<td align="center"><img src="docs/screenshots/error.png" width="200"><br>Error / restart</td>
+<td></td><td></td>
+</tr>
+</table>
 
 ### Flash the screen
 
