@@ -1,5 +1,7 @@
 # Stock touchscreen for the Ender-3 S1 Pro on Klipper
 
+[buy me a coffee](https://buymeacoffee.com/sveggeth)
+
 This brings the stock Creality touchscreen back to life under Klipper. The
 screen stays plugged into the printer's mainboard, exactly as it is now. No
 rewiring is needed, and it works with the DWIN and DACAI versions of the
