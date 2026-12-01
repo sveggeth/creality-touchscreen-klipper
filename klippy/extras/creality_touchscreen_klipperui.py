@@ -218,7 +218,7 @@ def thumbnail_jpeg_reason(thumbs, size, background):
     for quality in (85, 70, 55, 40):
         out = io.BytesIO()
         canvas.save(out, 'JPEG', quality=quality, optimize=False,
-                    progressive=False)
+                    progressive=False, subsampling=0)
         # Must fit in the screen's memory above VP_THUMB
         if out.tell() <= (0x10000 - ui.VP_THUMB - 2) * 2:
             note = ''

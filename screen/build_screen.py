@@ -14,6 +14,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '..', 'klippy', 'extras'))
 import creality_touchscreen_layout as ui
 import render
+import glob, dwin_icl
 
 ASSETS = os.path.join(HERE, 'assets')
 
@@ -178,9 +179,16 @@ def build(outdir):
     for page, els in sorted(ui.PAGES.items()):
         img = render.draw_page(els, preview=False)
         img.save(os.path.join(dwin, '%d_%s.jpg' % (
-            page, ui.PAGE_NAMES[page])), quality=92)
+            page, ui.PAGE_NAMES[page])), quality=92, subsampling=0)
         with open(os.path.join(priv, 'image', '%d.zbmp' % page), 'wb') as f:
             f.write(zbmp(img))
+    pics = {}
+    for p in glob.glob(os.path.join(dwin, "*.jpg")):
+        pid = int(os.path.basename(p).split("_")[0])
+        pics[pid] = open(p, "rb").read()
+    with open(os.path.join(dwin, "28_screen.icl"), "wb") as f:
+        f.write(dwin_icl.make_icl(pics, ui.W, ui.H))
+    shutil.copy(os.path.join(ASSETS, "T5LCFG_CRZ2.CFG"), dwin)
     return dwin, priv
 
 if __name__ == '__main__':
