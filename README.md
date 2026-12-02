@@ -197,6 +197,9 @@ layout: klipper
 #screen_type: dacai           # or dwin (DWIN screens use a fixed-width font)
 #ready_timeout: 10           # seconds on the boot logo before showing
                              # the error page with a Restart button
+#auto_restart: True          # run FIRMWARE_RESTART by itself when the
+                             # printer board comes back after being
+                             # switched off (or was off when Klipper started)
 #pla_hotend_temp: 200
 #pla_bed_temp: 60
 #petg_hotend_temp: 235
@@ -302,6 +305,22 @@ Don't build the firmware with plain `make menuconfig` / `make` in
 `~/klipper`: that leaves out the screen bridge, and the screen goes blank.
 
 ## Troubleshooting
+
+- **`Unknown command: "TOUCHSCREEN_..."` and the screen stays on the logo:**
+  the plugin isn't loaded. Check that `[creality_touchscreen]` starts at
+  the very beginning of a line in `printer.cfg`, outside any
+  `[gcode_macro ...]`, with its options under it. Put it on its own
+  near the top of the file:
+
+  ```ini
+  [creality_touchscreen]
+  layout: klipper
+  ```
+
+  An indented `[creality_touchscreen]` (e.g. after a macro's G-code) counts
+  as a line of that macro, not a section. `bash scripts/patch_klipper.sh`
+  warns about this.
+
 
 - **Klipper error mentioning `config_screen_uart`:** the printer is still
   running firmware without the touchscreen addition. Flash the new

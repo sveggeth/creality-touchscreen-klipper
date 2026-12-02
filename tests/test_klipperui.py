@@ -209,10 +209,9 @@ class UITest(unittest.TestCase):
         self.assertEqual(self.text(ui.T_DLG_TITLE), 'Change filament?')
         self.tap_key(ui.K_DLG_RIGHT)
         self.assertEqual(self.gcode.scripts[-1], 'PAUSE')
-        self.assertEqual(self.sim.page, ui.P_FILAMENT)
         ps['state'] = 'paused'
         self.run_for(1.)
-        self.assertEqual(self.sim.page, ui.P_FILAMENT)
+        self.assertEqual(self.sim.page, ui.P_FILAMENT_PAUSED_HOT)
         self.shot('07_filament')
         self.tap_key(ui.K_UNLOAD)
         self.assertIn('G1 E10.0 F300\nG1 E-60.0 F1200',
@@ -221,6 +220,35 @@ class UITest(unittest.TestCase):
         self.assertIn('G1 E50.0 F300', self.gcode.scripts[-1])
         self.tap_key(ui.K_RESUME)
         self.assertEqual(self.gcode.scripts[-1], 'RESUME')
+    def test_filament_page_variants(self):
+        ext = self.printer.objects['extruder'].status
+        ext.update(temperature=24., target=0.)
+        self.run_for(1.)
+        self.tap_key(ui.K_FILAMENT)
+        self.assertEqual(self.sim.page, ui.P_FILAMENT)
+        keys = [k for k, x, y in self.sim.keys_on_page()]
+        self.assertIn(ui.K_HEAT, keys)
+        self.assertNotIn(ui.K_RESUME, keys)
+        self.shot('18_filament_cold')
+        self.tap_key(ui.K_HEAT)
+        self.assertEqual(self.gcode.scripts[-1], 'M104 S220')
+        self.run_for(1.)
+        self.assertEqual(self.sim.page, ui.P_FILAMENT_HOT)
+        keys = [k for k, x, y in self.sim.keys_on_page()]
+        self.assertIn(ui.K_NOZZLE_OFF, keys)
+        self.assertNotIn(ui.K_HEAT, keys)
+        self.shot('19_filament_hot')
+        self.tap_key(ui.K_NOZZLE_OFF)
+        self.assertEqual(self.gcode.scripts[-1], 'M104 S0')
+        self.run_for(1.)
+        self.assertEqual(self.sim.page, ui.P_FILAMENT)
+        # "Done" goes home
+        self.tap_key(ui.K_BACK)
+        self.assertEqual(self.sim.page, ui.P_HOME)
+    def test_filament_page_old_screen_firmware(self):
+        self.ts.screen_version = 2
+        self.tap_key(ui.K_FILAMENT)
+        self.assertEqual(self.sim.page, ui.P_FILAMENT)
     def test_temperatures(self):
         self.tap_key(ui.K_TEMPS)
         self.tap_key(ui.K_NOZ_P10)

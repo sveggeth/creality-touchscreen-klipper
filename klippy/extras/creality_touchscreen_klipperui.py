@@ -306,6 +306,9 @@ class KlipperUI:
             'TOUCHSCREEN_PAGE', self.cmd_TOUCHSCREEN_PAGE,
             desc="Show a page on the touchscreen")
         self.gcode.register_command(
+            'TOUCHSCREEN_REFRESH', self.cmd_TOUCHSCREEN_REFRESH,
+            desc="Resend everything to the touchscreen")
+        self.gcode.register_command(
             'TOUCHSCREEN_DEBUG', self.cmd_TOUCHSCREEN_DEBUG,
             desc="Log raw touchscreen traffic to klippy.log")
         self.gcode.register_command(
@@ -552,8 +555,11 @@ class KlipperUI:
         self.set_num(ui.N_BED, bed.get('temperature', 0))
         self.set_num(ui.N_BED_T, bed.get('target', 0))
         self.set_num(ui.N_FAN, self._status('fan').get('speed', 0.) * 100)
-        if self.page == ui.P_FILAMENT:
+        if self.page in ui.FILAMENT_PAGES:
             self._filament_message(ext)
+            page = self._filament_page()
+            if page != self.page:
+                self.show(page)
         if self.page == ui.P_PROBE:
             mp = self._status('manual_probe')
             if mp.get('is_active') and mp.get('z_position') is not None:
@@ -830,6 +836,12 @@ class KlipperUI:
             target = max(self.filament_temp,
                          self._status('extruder').get('target', 0))
             self._set_temp('extruder', target)
+            if self.page in ui.FILAMENT_PAGES:
+                self.show(self._filament_page())
+        elif key == K.K_NOZZLE_OFF:
+            self._set_temp('extruder', 0)
+            if self.page in ui.FILAMENT_PAGES:
+                self.show(self._filament_page())
         elif key == K.K_LOAD:
             self._extrude(self.load_length, 'Loading...')
         elif key == K.K_UNLOAD:
@@ -940,7 +952,7 @@ class KlipperUI:
         if state == 'printing':
             def change():
                 self._pause()
-                self.show(ui.P_FILAMENT)
+                self.show(self._filament_page())
             self.dialog('Change filament?', 'The print will pause and',
                         'park the nozzle.', 'No', 'Pause',
                         lambda: self.show(ui.P_PRINTING), change)
@@ -949,7 +961,16 @@ class KlipperUI:
             target = self._status('extruder').get('target', 0)
             if target < self.filament_temp - 30:
                 self._set_temp('extruder', self.filament_temp)
-        self.show(ui.P_FILAMENT)
+        self.show(self._filament_page())
+    def _filament_page(self):
+        """Filament page variant: Heat or Cool down, Resume or Done."""
+        if self.screen_version < 3:
+            return ui.P_FILAMENT
+        hot = self._status('extruder').get('target', 0) > 0
+        paused = self._state() == 'paused'
+        if paused:
+            return ui.P_FILAMENT_PAUSED_HOT if hot else ui.P_FILAMENT_PAUSED
+        return ui.P_FILAMENT_HOT if hot else ui.P_FILAMENT
     def _extrude(self, length, message, tip=0.):
         if self._state() == 'printing':
             return
@@ -977,7 +998,8 @@ class KlipperUI:
                      '\nRESTORE_GCODE_STATE NAME=__touchscreen')
         finally:
             self.busy = False
-        self.show(back)
+        self.show(self._filament_page() if back in ui.FILAMENT_PAGES
+                  else back)
     def _option(self, index):
         label, gcode, confirm, save = self.options[index]
         if not gcode:
@@ -1120,6 +1142,13 @@ class KlipperUI:
     # ---------------------------------------------------------- commands
     def cmd_TOUCHSCREEN_PAGE(self, gcmd):
         self.show(gcmd.get_int('PAGE', minval=0, maxval=255))
+    def cmd_TOUCHSCREEN_REFRESH(self, gcmd):
+        page = self.page
+        self.thumb_for = None
+        self._ready()
+        if page not in (ui.P_BOOT, ui.P_HOME):
+            self.home_page()
+        gcmd.respond_info("Touchscreen refreshed")
     def cmd_TOUCHSCREEN_DEBUG(self, gcmd):
         self.link.debug = gcmd.get_int('ENABLE', 1) != 0
         gcmd.respond_info("Touchscreen traffic logging %s" % (

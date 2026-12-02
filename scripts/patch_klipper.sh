@@ -46,4 +46,21 @@ if [ -x "$HOME/klippy-env/bin/pip" ]; then
         echo "Couldn't install Pillow - thumbnails will be blank"
 fi
 
+# Check printer.cfg for the [creality_touchscreen] section
+CFG="$HOME/printer_data/config/printer.cfg"
+if [ -f "$CFG" ]; then
+    if grep -qE '^[[:space:]]+\[creality_touchscreen\]' "$CFG"; then
+        echo
+        echo "WARNING: [creality_touchscreen] in printer.cfg is indented."
+        echo "Klipper reads it as part of the section above (e.g. a macro),"
+        echo "so the touchscreen plugin won't load. Move it to the start of"
+        echo "a line, outside any macro, with its options under it."
+        echo
+    elif ! grep -qE '^\[creality_touchscreen\]' "$CFG"; then
+        echo
+        echo "Reminder: add a [creality_touchscreen] section to printer.cfg"
+        echo
+    fi
+fi
+
 echo "Touchscreen plugin installed in $KLIPPER"

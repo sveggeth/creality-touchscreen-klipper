@@ -31,13 +31,17 @@ VP_THUMB = 0xB000            # JPEG thumbnail buffer
 # Version of the screen firmware layout, stored in the screen's start-up
 # variable file so the plugin can ask which pages the screen has.
 VP_SCREEN_VERSION = 0x5F00
-SCREEN_VERSION = 2           # 2: adds P_NOTICE (one-button message)
+SCREEN_VERSION = 3           # 2: adds P_NOTICE (one-button message)
+                             # 3: filament page variants (hot / paused)
 THUMB_SIZE = 280
 
 # Page numbers
 P_BOOT, P_HOME, P_PRINTING, P_PAUSED, P_FILES, P_FILE, P_TEMPS, \
     P_FILAMENT, P_OPTIONS, P_PROBE, P_DIALOG, P_BUSY, P_ERROR, \
-    P_CAL, P_CAL_FL, P_CAL_FR, P_CAL_BR, P_CAL_BL, P_NOTICE = range(19)
+    P_CAL, P_CAL_FL, P_CAL_FR, P_CAL_BR, P_CAL_BL, P_NOTICE, \
+    P_FILAMENT_HOT, P_FILAMENT_PAUSED, P_FILAMENT_PAUSED_HOT = range(22)
+# P_FILAMENT: nozzle off, no paused print (screen version 3+). With
+# screen version 2 it is the old page with Heat + Resume print.
 # P_PROBE is the calibrate page with the centre (probe) point active
 
 # Number fields
@@ -67,7 +71,7 @@ def text(i):
  K_OPT7, K_OPT8, K_Z_M1, K_Z_M01, K_Z_M0025, K_Z_P0025, K_Z_P01, K_Z_P1,
  K_ACCEPT, K_ABORT, K_DLG_LEFT, K_DLG_RIGHT, K_RESTART, K_HOME,
  K_FAN_TOGGLE, K_SCREW_FL, K_SCREW_FR, K_SCREW_BR, K_SCREW_BL,
- K_CAL_PROBE, K_NEXT_SCREW, K_CAL_DONE) = range(1, 59)
+ K_CAL_PROBE, K_NEXT_SCREW, K_CAL_DONE, K_NOZZLE_OFF) = range(1, 60)
 
 
 class Panel:
@@ -273,24 +277,44 @@ PAGES[P_TEMPS] = header('Temperature') + [
            icon_size=48, layout='row'),
 ]
 
-PAGES[P_FILAMENT] = header('Filament') + [
-    Panel(16, 88, 448, 110, PANEL),
-    Icon('nozzle', 32, 116, 50, ORANGE),
-    Num(num(N_NOZZLE), 100, 108, 52, TEXT, 3, sample=212),
-    Label(200, 116, '/', 40, DIM),
-    Num(num(N_NOZZLE_T), 226, 108, 52, ORANGE, 3, sample=220),
-    Label(330, 124, '°C', 28, DIM),
-    Text(text(T_FILAMENT_MSG), 100, 166, 350, 26, 20, DIM,
-         'Hot enough to load', 36),
-    Button(K_HEAT, 16, 214, 448, 110, 'Heat nozzle', 'thermo', ORANGE,
-           size=28, icon_size=46, layout='row'),
-    Button(K_LOAD, 16, 340, 216, 150, 'Load', 'down'),
-    Button(K_UNLOAD, 248, 340, 216, 150, 'Unload', 'up'),
-    Button(K_PURGE, 16, 506, 448, 110, 'Purge 10 mm', 'drop', size=28,
-           icon_size=40, layout='row'),
-    Button(K_RESUME, 16, 632, 448, 152, 'Resume print', 'play', GREEN,
-           size=30, icon_size=52, layout='row'),
-]
+def filament_page(hot, paused):
+    els = header('Filament') + [
+        Panel(16, 88, 448, 110, PANEL),
+        Icon('nozzle', 32, 116, 50, ORANGE),
+        Num(num(N_NOZZLE), 100, 108, 52, TEXT, 3, sample=212 if hot else 24),
+        Label(200, 116, '/', 40, DIM),
+        Num(num(N_NOZZLE_T), 226, 108, 52, ORANGE, 3,
+            sample=220 if hot else 0),
+        Label(330, 124, '\u00b0C', 28, DIM),
+        Text(text(T_FILAMENT_MSG), 100, 166, 350, 26, 20, DIM,
+             'Hot enough to load' if hot else 'Tap Heat nozzle first', 36),
+    ]
+    if hot:
+        els.append(Button(K_NOZZLE_OFF, 16, 214, 448, 110, 'Cool down',
+                          'snow', BLUE, size=28, icon_size=46, layout='row'))
+    else:
+        els.append(Button(K_HEAT, 16, 214, 448, 110, 'Heat nozzle', 'thermo',
+                          ORANGE, size=28, icon_size=46, layout='row'))
+    els += [
+        Button(K_LOAD, 16, 340, 216, 150, 'Load', 'down'),
+        Button(K_UNLOAD, 248, 340, 216, 150, 'Unload', 'up'),
+        Button(K_PURGE, 16, 506, 448, 110, 'Purge 10 mm', 'drop', size=28,
+               icon_size=40, layout='row'),
+    ]
+    if paused:
+        els.append(Button(K_RESUME, 16, 632, 448, 152, 'Resume print', 'play',
+                          GREEN, size=30, icon_size=52, layout='row'))
+    else:
+        els.append(Button(K_BACK, 16, 632, 448, 152, 'Done', 'check',
+                          PANEL_HI, size=30, icon_size=44, layout='row'))
+    return els
+
+PAGES[P_FILAMENT] = filament_page(False, False)
+PAGES[P_FILAMENT_HOT] = filament_page(True, False)
+PAGES[P_FILAMENT_PAUSED] = filament_page(False, True)
+PAGES[P_FILAMENT_PAUSED_HOT] = filament_page(True, True)
+FILAMENT_PAGES = (P_FILAMENT, P_FILAMENT_HOT, P_FILAMENT_PAUSED,
+                  P_FILAMENT_PAUSED_HOT)
 
 PAGES[P_OPTIONS] = header('Options') + option_buttons()
 
@@ -441,7 +465,9 @@ PAGE_NAMES = {P_BOOT: 'boot', P_HOME: 'home', P_PRINTING: 'printing',
               P_BUSY: 'busy', P_ERROR: 'error', P_CAL: 'level',
               P_CAL_FL: 'level_fl', P_CAL_FR: 'level_fr',
               P_CAL_BR: 'level_br', P_CAL_BL: 'level_bl',
-              P_NOTICE: 'notice'}
+              P_NOTICE: 'notice', P_FILAMENT_HOT: 'filament_hot',
+              P_FILAMENT_PAUSED: 'filament_paused',
+              P_FILAMENT_PAUSED_HOT: 'filament_paused_hot'}
 
 def CAL_PAGES():
     return (P_CAL, P_CAL_FL, P_CAL_FR, P_CAL_BR, P_CAL_BL, P_PROBE)
