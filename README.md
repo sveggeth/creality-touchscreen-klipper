@@ -170,10 +170,15 @@ printer's). You can always go back to Creality's.
    Restart Klipper. The screen shows "Klipper Starting..." at power-on,
    then the home page once Klipper is ready.
 6. Run `TOUCHSCREEN_THUMBNAIL_TEST` from the Mainsail console. If a red
-   circle appears on the screen, thumbnails work. If it doesn't, the
-   screen needs Creality's newer screen runtime: flash Creality's latest
-   S1 Pro screen firmware once (it includes `firmware.zlib`), then flash
-   these folders again. Everything else works without it.
+   circle with a white bar appears on the screen, thumbnails work. If not,
+   see "Thumbnails don't show" under Troubleshooting. Everything else works
+   without thumbnails.
+
+**Thumbnail support:** thumbnails are tested on the **DACAI** screen with
+the screen software it ships with. No `firmware.zlib` or other Creality
+update is needed. **DWIN** screens (the ones with a metal "box" module on
+the back) aren't supported for thumbnails yet. Creality's original DWIN
+screen software can't show them. The rest of the layout works on both.
 
 **After updating this project**, flash `screen_firmware` again if it
 changed (the release notes / commit message will say so). The plugin works
@@ -305,6 +310,20 @@ Don't build the firmware with plain `make menuconfig` / `make` in
 `~/klipper`: that leaves out the screen bridge, and the screen goes blank.
 
 ## Troubleshooting
+
+- **Thumbnails don't show:**
+  1. Check which screen you have. A DWIN has a metal "box" module on the
+     back of the screen board; a DACAI has a sticker saying 大彩.
+     Thumbnails currently only work on DACAI screens.
+  2. Run `TOUCHSCREEN_THUMBNAIL_TEST`. If the console says Pillow isn't
+     installed, run `~/klippy-env/bin/pip install pillow` and restart
+     Klipper.
+  3. If the red circle shows but your prints don't, run
+     `TOUCHSCREEN_THUMBNAIL_INFO FILE=yourfile.gcode`. It says whether the
+     file (or Moonraker's `.thumbs` folder) has a thumbnail and what was
+     sent.
+  4. Make sure the screen was flashed with the current `screen_firmware`
+     folders.
 
 - **`Unknown command: "TOUCHSCREEN_..."` and the screen stays on the logo:**
   the plugin isn't loaded. Check that `[creality_touchscreen]` starts at
