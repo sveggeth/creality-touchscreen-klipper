@@ -28,6 +28,12 @@ VP_NUM = 0x5100              # numbers (2 words each)
 VP_TEXT = 0x5200             # text fields (32 words / 64 chars each)
 TEXT_WORDS = 0x20
 VP_THUMB = 0xB000            # JPEG thumbnail buffer
+# DWIN screens can't decode JPEG thumbnails, so there the thumbnail is
+# drawn as filled rectangles ("basic graphics"). Coordinates are absolute,
+# so the printing pages and the file page each have their own buffer.
+VP_THUMB_GFX_PRINT = 0x6000
+VP_THUMB_GFX_FILE = 0x8000
+THUMB_GFX_MAX_RECTS = 1600   # 5 words each, must fit below the next buffer
 # Version of the screen firmware layout, stored in the screen's start-up
 # variable file so the plugin can ask which pages the screen has.
 VP_SCREEN_VERSION = 0x5F00

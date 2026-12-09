@@ -96,7 +96,17 @@ def thumb_desc(el):
     struct.pack_into('>HH', d, 12, 0x0046, 0x001E)
     return bytes(d)
 
-def build_show():
+def thumb_gfx_desc(el, vp):
+    # DGUS "basic graphics" control (as Creality uses for its bed mesh
+    # view): draws the rectangle list stored at VP, clipped to the box.
+    d = bytearray(32)
+    d[0], d[1] = 0x5A, 0x21
+    struct.pack_into('>HH', d, 2, 0xFFFF, 0x0008)
+    struct.pack_into('>HHHHH', d, 6, vp, el.x, el.y, el.x + el.size - 1,
+                     el.y + el.size - 1)
+    return bytes(d)
+
+def build_show(dwin_graphics=False):
     pages = sorted(ui.PAGES)
     maxpage = max(pages)
     header = bytearray(16)
@@ -115,6 +125,10 @@ def build_show():
                 recs.append(text_desc(el))
             elif isinstance(el, ui.Thumb):
                 recs.append(thumb_desc(el))
+                if dwin_graphics:
+                    vp = (ui.VP_THUMB_GFX_FILE if page == ui.P_FILE
+                          else ui.VP_THUMB_GFX_PRINT)
+                    recs.append(thumb_gfx_desc(el, vp))
         if len(recs) > 255:
             raise SystemExit("page %d has too many fields" % page)
         offset = 0x4000 + len(descs)
@@ -153,7 +167,7 @@ def build(outdir):
     with open(os.path.join(dwin, '13TouchFile.bin'), 'wb') as f:
         f.write(touch)
     with open(os.path.join(dwin, '14ShowFile.bin'), 'wb') as f:
-        f.write(show)
+        f.write(build_show(dwin_graphics=True))
     # 22_Config.bin holds the screen's start-up variable values (2 bytes
     # per VP address). Store our layout version in it.
     with open(os.path.join(ASSETS, '22_Config.bin'), 'rb') as f:

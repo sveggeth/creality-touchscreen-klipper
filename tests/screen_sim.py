@@ -19,16 +19,19 @@ class ScreenSim:
         self.rx = bytearray()
         self.replies = []
         # Start-up variable values (2 bytes per VP)
-        init = open(os.path.join(dwin_set, '22_Config.bin'), 'rb').read()
+        with open(os.path.join(dwin_set, '22_Config.bin'), 'rb') as f:
+            init = f.read()
         for vp in range(0x10000):
             self.mem[vp] = init[2 * vp] << 8 | init[2 * vp + 1]
-        show = open(os.path.join(dwin_set, '14ShowFile.bin'), 'rb').read()
+        with open(os.path.join(dwin_set, '14ShowFile.bin'), 'rb') as f:
+            show = f.read()
         self.descs = {}
         for p in range(show[9] + 1):
             cnt, _, off = struct.unpack_from('>BBH', show, 16 + 4 * p)
             self.descs[p] = [show[off + 32 * i:off + 32 * i + 32]
                              for i in range(cnt)]
-        touch = open(os.path.join(dwin_set, '13TouchFile.bin'), 'rb').read()
+        with open(os.path.join(dwin_set, '13TouchFile.bin'), 'rb') as f:
+            touch = f.read()
         self.touches = []
         for i in range(0, len(touch) - 31, 32):
             r = touch[i:i + 32]
@@ -129,6 +132,19 @@ class ScreenSim:
                 length = desc[22] << 8 | desc[23]
                 d.text((x, y), self.read_text(vp, length), fill=rgb(color),
                        font=self._font(desc[27]))
+            elif desc[1] == 0x21 and self.mem[vp] == 0x0004:
+                # Basic graphics: filled rectangles, clipped to the box
+                bx0, by0, bx1, by1 = struct.unpack_from('>HHHH', desc, 8)
+                n = self.mem[vp + 1]
+                for i in range(n):
+                    x0, y0, x1, y1, c = self.mem[vp + 2 + 5 * i:
+                                                 vp + 7 + 5 * i]
+                    if x0 == 0xFF00:
+                        break
+                    x0, y0 = max(x0, bx0), max(y0, by0)
+                    x1, y1 = min(x1, bx1), min(y1, by1)
+                    if x1 >= x0 and y1 >= y0:
+                        d.rectangle((x0, y0, x1, y1), fill=rgb(c))
             elif desc[1] == 0x08 and self.mem[vp] == 0x5AA5:
                 n = self.mem[vp + 1]
                 raw = bytearray()

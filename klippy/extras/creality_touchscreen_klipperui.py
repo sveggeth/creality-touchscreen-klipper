@@ -179,6 +179,68 @@ def moonraker_thumbnails(path):
         found.append((w, h, fmt, data))
     return found
 
+def thumbnail_image(thumbs, size, background):
+    """Best thumbnail as an RGB image of size x size, or (None, reason)."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return None, ("Pillow isn't installed for Klipper - run"
+                      " ~/klippy-env/bin/pip install pillow")
+    usable = [t for t in thumbs if t[2] in ('PNG', 'JPG')]
+    if not usable:
+        return None, "no usable thumbnail"
+    usable.sort(key=lambda t: t[0] * t[1])
+    pick = next((t for t in usable if t[0] >= size), usable[-1])
+    try:
+        img = Image.open(io.BytesIO(pick[3])).convert('RGBA')
+    except Exception as e:
+        return None, "couldn't read the thumbnail (%s)" % (e,)
+    scale = float(size) / max(img.width, img.height)
+    img = img.resize((max(1, int(round(img.width * scale))),
+                      max(1, int(round(img.height * scale)))),
+                     getattr(Image, 'Resampling', Image).LANCZOS)
+    canvas = Image.new('RGB', (size, size), background)
+    canvas.paste(img, ((size - img.width) // 2, (size - img.height) // 2),
+                 img)
+    return canvas, "%dx%d" % (pick[0], pick[1])
+
+def thumbnail_rects(img, origin, background, max_rects):
+    """Turn an image into filled rectangles (x0, y0, x1, y1, rgb565),
+    merging runs of similar colour and skipping the background."""
+    from PIL import Image
+    size = img.width
+    def rgb565(c):
+        return ((c[0] >> 3) << 11) | ((c[1] >> 2) << 5) | (c[2] >> 3)
+    bg = rgb565(background)
+    for cell in (4, 5, 7, 8, 10, 14, 20):
+        n = size // cell
+        small = img.resize((n, n), getattr(Image, 'Resampling', Image).BOX)
+        px = small.load()
+        rects = []
+        for gy in range(n):
+            run_start, run_color = None, None
+            for gx in range(n + 1):
+                color = None
+                if gx < n:
+                    r, g, b = px[gx, gy][:3]
+                    # Coarser colours merge into longer runs
+                    color = rgb565(((r >> 4) << 4 | 8, (g >> 4) << 4 | 8,
+                                    (b >> 4) << 4 | 8))
+                    if abs(r - background[0]) + abs(g - background[1]) \
+                            + abs(b - background[2]) < 24:
+                        color = bg
+                if color != run_color:
+                    if run_color is not None and run_color != bg:
+                        rects.append((origin[0] + run_start * cell,
+                                      origin[1] + gy * cell,
+                                      origin[0] + gx * cell - 1,
+                                      origin[1] + (gy + 1) * cell - 1,
+                                      run_color))
+                    run_start, run_color = gx, color
+        if len(rects) <= max_rects:
+            return rects, cell
+    return rects[:max_rects], cell
+
 def make_thumbnail_jpeg(thumbs, size, background):
     """Pick the best thumbnail and convert it to a baseline JPEG."""
     jpeg, reason = thumbnail_jpeg_reason(thumbs, size, background)
@@ -262,6 +324,13 @@ class KlipperUI:
         self.screw_override = config.get('screw_positions', None)
         # DWIN panels use a fixed-width font, DACAI panels draw Roboto
         self.monospace = config.get('screen_type', 'dacai').lower() == 'dwin'
+        # DWIN: draw thumbnails as rectangles ('graphics'), or try JPEG
+        self.dwin_thumbnail = config.get('dwin_thumbnail', 'graphics').lower()
+        self.thumb_origins = {}
+        for page in (ui.P_PRINTING, ui.P_FILE):
+            for el in ui.PAGES[page]:
+                if isinstance(el, ui.Thumb):
+                    self.thumb_origins[page] = (el.x, el.y)
         self.options = []
         for i, (label, gcode, confirm, save) in enumerate(OPTION_DEFAULTS):
             n = i + 1
@@ -657,8 +726,11 @@ class KlipperUI:
         return self.meta_cache[name]
     def _prepare_print_info(self, name):
         est, filament, thumbs = self._metadata(name)
-        self._send_thumbnail(name, thumbs)
-    def _send_thumbnail(self, name, thumbs):
+        self._send_thumbnail(name, thumbs, ui.P_PRINTING)
+    def _send_thumbnail(self, name, thumbs, page=None):
+        if self.monospace and self.dwin_thumbnail == 'graphics':
+            self._send_thumbnail_graphics(name, thumbs, page or ui.P_FILE)
+            return
         if self.thumb_for == name:
             return
         self.thumb_for = name
@@ -676,6 +748,36 @@ class KlipperUI:
             self.link.write_raw(ui.VP_THUMB + 2 + off // 2,
                                 data[off:off + THUMB_CHUNK])
         self.link.write_words(ui.VP_THUMB, [0x5AA5, len(jpeg)])
+    def _send_thumbnail_graphics(self, name, thumbs, page):
+        vp = (ui.VP_THUMB_GFX_FILE if page == ui.P_FILE
+              else ui.VP_THUMB_GFX_PRINT)
+        key = (name, vp)
+        if self.thumb_for == key:
+            return
+        self.thumb_for = key
+        # Draw nothing while the new rectangles arrive (0xFF00 = end)
+        self.link.write_words(vp, [0xFF00, 0])
+        img, info = thumbnail_image(thumbs, ui.THUMB_SIZE, ui.PANEL)
+        if img is None:
+            self.thumb_reason = info
+            logging.info("touchscreen: thumbnail for %s: %s", name, info)
+            return
+        rects, cell = thumbnail_rects(img, self.thumb_origins[
+            ui.P_FILE if page == ui.P_FILE else ui.P_PRINTING], ui.PANEL,
+            ui.THUMB_GFX_MAX_RECTS)
+        words = []
+        for x0, y0, x1, y1, color in rects:
+            words += [x0, y0, x1, y1, color]
+        words.append(0xFF00)
+        data = b''.join(bytes([(w >> 8) & 0xFF, w & 0xFF]) for w in words)
+        for off in range(0, len(data), THUMB_CHUNK):
+            self.link.write_raw(vp + 2 + off // 2, data[off:off + THUMB_CHUNK])
+        # Command 0x0004 = filled rectangles, then how many
+        self.link.write_words(vp, [0x0004, len(rects)])
+        self.thumb_reason = ("drew %s thumbnail as %d rectangles (%d px"
+                             " blocks)" % (info, len(rects), cell))
+        logging.info("touchscreen: thumbnail for %s: %s", name,
+                     self.thumb_reason)
     def _scan_files(self):
         vsd = self._lookup('virtual_sdcard')
         files = []
@@ -719,7 +821,7 @@ class KlipperUI:
             info.append(filament + ' filament')
         self.set_text(ui.T_FILE_INFO, '  -  '.join(info))
         self.show(ui.P_FILE)
-        self._send_thumbnail(self.selected, thumbs)
+        self._send_thumbnail(self.selected, thumbs, ui.P_FILE)
     # ---------------------------------------------------------- keys
     def _on_key(self, addr, words):
         if addr == ui.VP_SCREEN_VERSION:

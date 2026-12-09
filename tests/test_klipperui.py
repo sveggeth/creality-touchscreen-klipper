@@ -534,6 +534,33 @@ class UITest(unittest.TestCase):
         hide = bytes([0x5A, 0xA5, 0x07, 0x82, 0xB0, 0x00, 0, 0, 0, 0])
         first_data = bytes([0x82, 0xB0, 0x02])
         self.assertLess(frames.index(hide), frames.index(first_data))
+    def test_dwin_thumbnail_as_rectangles(self):
+        self.ts.monospace = True          # screen_type: dwin
+        self.ts.thumb_for = None
+        self.tap_key(ui.K_FILES)
+        self.tap_key(ui.K_FILE1)          # benchy, has a 300x300 PNG
+        self.run_for(10.)
+        vp = ui.VP_THUMB_GFX_FILE
+        self.assertEqual(self.sim.mem[vp], 0x0004)
+        n = self.sim.mem[vp + 1]
+        self.assertTrue(50 < n <= ui.THUMB_GFX_MAX_RECTS, n)
+        self.assertLess(vp + 2 + 5 * n, ui.VP_THUMB)   # fits in its buffer
+        self.assertIn('rectangles', self.ts.thumb_reason)
+        img = self.sim.screenshot()
+        self.shot('20_dwin_thumbnail')
+        # The red top face of the test model is drawn where it should be
+        r, g, b = img.getpixel((240, 128 + 110))
+        self.assertGreater(r, 180)
+        self.assertLess(g, 140)
+        # Printing page uses its own buffer (different position)
+        ps = self.printer.objects['print_stats'].status
+        ps.update(state='printing', filename='benchy_0.2mm_PLA.gcode')
+        self.run_for(12.)
+        self.assertEqual(self.sim.mem[ui.VP_THUMB_GFX_PRINT], 0x0004)
+        img = self.sim.screenshot()
+        r, g, b = img.getpixel((240, 98 + 110))
+        self.assertGreater(r, 180)
+        self.shot('21_dwin_printing')
     def test_every_button_is_handled(self):
         # Every key code in the firmware reaches a handler without error
         keys = set(t[6] for t in self.sim.touches)

@@ -177,8 +177,11 @@ printer's). You can always go back to Creality's.
 **Thumbnail support:** thumbnails are tested on the **DACAI** screen with
 the screen software it ships with. No `firmware.zlib` or other Creality
 update is needed. **DWIN** screens (the ones with a metal "box" module on
-the back) aren't supported for thumbnails yet. Creality's original DWIN
-screen software can't show them. The rest of the layout works on both.
+the back) can't show JPEG thumbnails with Creality's original screen
+software, so there the plugin draws the thumbnail as small coloured blocks
+instead. This is **experimental**: set `screen_type: dwin` under
+`[creality_touchscreen]` and flash the current `DWIN_SET` folder. The rest
+of the layout works on both screens.
 
 **After updating this project**, flash `screen_firmware` again if it
 changed (the release notes / commit message will say so). The plugin works
@@ -199,7 +202,9 @@ this.
 ```ini
 [creality_touchscreen]
 layout: klipper
-#screen_type: dacai           # or dwin (DWIN screens use a fixed-width font)
+#screen_type: dacai           # or dwin (DWIN screens use a fixed-width font,
+                             # and get thumbnails drawn as coloured blocks)
+#dwin_thumbnail: graphics    # DWIN only: graphics (blocks) or jpeg
 #ready_timeout: 10           # seconds on the boot logo before showing
                              # the error page with a Restart button
 #auto_restart: True          # run FIRMWARE_RESTART by itself when the
@@ -314,7 +319,8 @@ Don't build the firmware with plain `make menuconfig` / `make` in
 - **Thumbnails don't show:**
   1. Check which screen you have. A DWIN has a metal "box" module on the
      back of the screen board; a DACAI has a sticker saying 大彩.
-     Thumbnails currently only work on DACAI screens.
+     On a DWIN screen, add `screen_type: dwin` under
+     `[creality_touchscreen]` (experimental block thumbnails).
   2. Run `TOUCHSCREEN_THUMBNAIL_TEST`. If the console says Pillow isn't
      installed, run `~/klippy-env/bin/pip install pillow` and restart
      Klipper.
