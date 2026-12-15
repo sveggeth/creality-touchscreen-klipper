@@ -92,6 +92,18 @@ class UITest(unittest.TestCase):
         mod.get_printer_mcu = lambda p, n: self.mcu
         sys.modules['mcu'] = mod
         import creality_touchscreen
+        import creality_touchscreen_klipperui as kui
+        # Thumbnails convert in a worker thread; run it inline so the
+        # tests stay deterministic (test_thumbnail_converts_off_reactor
+        # restores the real thread)
+        class SyncThread:
+            def __init__(self, target=None, daemon=None):
+                self.target = target
+            def start(self):
+                self.target()
+        self.real_threading = kui.threading
+        kui.threading = types.SimpleNamespace(Thread=SyncThread)
+        self.addCleanup(setattr, kui, 'threading', self.real_threading)
         self.ts = creality_touchscreen.load_config(
             Config(self.printer, {'layout': 'klipper'}))
         for cb in self.mcu.config_cbs:
@@ -534,6 +546,56 @@ class UITest(unittest.TestCase):
         hide = bytes([0x5A, 0xA5, 0x07, 0x82, 0xB0, 0x00, 0, 0, 0, 0])
         first_data = bytes([0x82, 0xB0, 0x02])
         self.assertLess(frames.index(hide), frames.index(first_data))
+    def test_thumbnail_converts_off_reactor(self):
+        import threading, time
+        import creality_touchscreen_klipperui as kui
+        kui.threading = self.real_threading      # real worker thread
+        main = threading.get_ident()
+        seen = []
+        real = kui.thumbnail_jpeg_reason
+        def spy(*a):
+            seen.append(threading.get_ident())
+            return real(*a)
+        kui.thumbnail_jpeg_reason = spy
+        self.addCleanup(setattr, kui, 'thumbnail_jpeg_reason', real)
+        self.tap_key(ui.K_FILES)
+        self.ts.thumb_for = None
+        self.ts._show_file(0)
+        deadline = time.time() + 10
+        while time.time() < deadline and not (
+                self.sim.fields().get(ui.VP_THUMB, 0) > 1000):
+            time.sleep(0.05)
+            self.run_for(0.1)
+        self.assertEqual(len(seen), 1)
+        self.assertNotEqual(seen[0], main)
+        self.assertGreater(self.sim.fields().get(ui.VP_THUMB, 0), 1000)
+    def test_stale_thumbnail_dropped(self):
+        # A conversion that finishes after another file was picked must
+        # not be drawn over the newer one
+        import threading
+        import creality_touchscreen_klipperui as kui
+        kui.threading = self.real_threading      # real worker thread
+        gate, started = threading.Event(), threading.Event()
+        real = kui.thumbnail_jpeg_reason
+        def slow(*a):
+            started.set()
+            gate.wait(10)
+            return real(*a)
+        kui.thumbnail_jpeg_reason = slow
+        self.addCleanup(setattr, kui, 'thumbnail_jpeg_reason', real)
+        self.tap_key(ui.K_FILES)
+        self.ts.thumb_for = None
+        self.ts._show_file(0)
+        self.assertTrue(started.wait(10))
+        self.ts.thumb_for = 'another-file.gcode'   # user picked another file
+        self.mcu.sent[:] = []
+        gate.set()
+        import time
+        time.sleep(0.5)
+        self.run_for(15.)
+        # no write to the thumbnail buffer (VP 0xB000...) was sent
+        self.assertNotIn(bytes([0x82, 0xB0]), b''.join(self.mcu.sent))
+        self.assertNotEqual(self.sim.fields().get(ui.VP_THUMB, 0) > 1000, True)
     def test_dwin_thumbnail_as_rectangles(self):
         self.ts.monospace = True          # screen_type: dwin
         self.ts.thumb_for = None
