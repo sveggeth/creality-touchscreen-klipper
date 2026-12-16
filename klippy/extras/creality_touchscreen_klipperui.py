@@ -5,7 +5,7 @@
 # codes come from creality_touchscreen_layout.py.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import base64, collections, io, logging, os, re
+import base64, collections, io, logging, os, re, threading
 
 try:
     from . import creality_touchscreen_layout as ui
@@ -725,59 +725,89 @@ class KlipperUI:
                 None, '', [])
         return self.meta_cache[name]
     def _prepare_print_info(self, name):
-        est, filament, thumbs = self._metadata(name)
-        self._send_thumbnail(name, thumbs, ui.P_PRINTING)
+        def load():
+            return self._metadata(name)[2]
+        self._send_thumbnail(name, load, ui.P_PRINTING)
     def _send_thumbnail(self, name, thumbs, page=None):
-        if self.monospace and self.dwin_thumbnail == 'graphics':
-            self._send_thumbnail_graphics(name, thumbs, page or ui.P_FILE)
-            return
-        if self.thumb_for == name:
-            return
-        self.thumb_for = name
-        jpeg, reason = thumbnail_jpeg_reason(thumbs, ui.THUMB_SIZE, ui.PANEL)
-        self.thumb_reason = reason
-        logging.info("touchscreen: thumbnail for %s: %s", name, reason)
-        if not jpeg:
-            self.link.write_words(ui.VP_THUMB, [0, 0])
-            return
-        # Hide the old picture first, otherwise the screen keeps redrawing
-        # it from half-overwritten data while the new one arrives
-        self.link.write_words(ui.VP_THUMB, [0, 0])
-        data = jpeg + (b'\x00' if len(jpeg) % 2 else b'')
-        for off in range(0, len(data), THUMB_CHUNK):
-            self.link.write_raw(ui.VP_THUMB + 2 + off // 2,
-                                data[off:off + THUMB_CHUNK])
-        self.link.write_words(ui.VP_THUMB, [0x5AA5, len(jpeg)])
-    def _send_thumbnail_graphics(self, name, thumbs, page):
-        vp = (ui.VP_THUMB_GFX_FILE if page == ui.P_FILE
-              else ui.VP_THUMB_GFX_PRINT)
-        key = (name, vp)
+        # `thumbs` is a list or a callable returning one. The file read and
+        # Pillow work are slow on a Pi Zero (hundreds of ms); stalling the
+        # reactor that long makes the MCU shut down with "Timer too close".
+        # So the conversion runs in a worker thread and only the UART writes
+        # happen back on the reactor thread.
+        graphics = self.monospace and self.dwin_thumbnail == 'graphics'
+        if graphics:
+            page = page or ui.P_FILE
+            vp = (ui.VP_THUMB_GFX_FILE if page == ui.P_FILE
+                  else ui.VP_THUMB_GFX_PRINT)
+            key = (name, vp)
+        else:
+            key = name
         if self.thumb_for == key:
             return
         self.thumb_for = key
-        # Draw nothing while the new rectangles arrive (0xFF00 = end)
-        self.link.write_words(vp, [0xFF00, 0])
+        if graphics:
+            # Draw nothing while the new rectangles are being prepared
+            self.link.write_words(vp, [0xFF00, 0])
+            origin = self.thumb_origins[
+                ui.P_FILE if page == ui.P_FILE else ui.P_PRINTING]
+        def worker():
+            try:
+                t = thumbs() if callable(thumbs) else thumbs
+                if graphics:
+                    finish = self._convert_graphics(name, t, vp, origin)
+                else:
+                    finish = self._convert_jpeg(name, t)
+            except Exception:
+                logging.exception("touchscreen: thumbnail conversion failed")
+                finish = None
+            def done(eventtime):
+                if finish is not None and self.thumb_for == key:
+                    finish()
+            self.reactor.register_async_callback(done)
+        threading.Thread(target=worker, daemon=True).start()
+    def _convert_jpeg(self, name, thumbs):
+        jpeg, reason = thumbnail_jpeg_reason(thumbs, ui.THUMB_SIZE, ui.PANEL)
+        def finish():
+            self.thumb_reason = reason
+            logging.info("touchscreen: thumbnail for %s: %s", name, reason)
+            if not jpeg:
+                self.link.write_words(ui.VP_THUMB, [0, 0])
+                return
+            # Hide the old picture first, otherwise the screen keeps
+            # redrawing it from half-overwritten data while the new one
+            # arrives
+            self.link.write_words(ui.VP_THUMB, [0, 0])
+            data = jpeg + (b'\x00' if len(jpeg) % 2 else b'')
+            for off in range(0, len(data), THUMB_CHUNK):
+                self.link.write_raw(ui.VP_THUMB + 2 + off // 2,
+                                    data[off:off + THUMB_CHUNK])
+            self.link.write_words(ui.VP_THUMB, [0x5AA5, len(jpeg)])
+        return finish
+    def _convert_graphics(self, name, thumbs, vp, origin):
         img, info = thumbnail_image(thumbs, ui.THUMB_SIZE, ui.PANEL)
         if img is None:
-            self.thumb_reason = info
-            logging.info("touchscreen: thumbnail for %s: %s", name, info)
-            return
-        rects, cell = thumbnail_rects(img, self.thumb_origins[
-            ui.P_FILE if page == ui.P_FILE else ui.P_PRINTING], ui.PANEL,
-            ui.THUMB_GFX_MAX_RECTS)
+            def finish_none():
+                self.thumb_reason = info
+                logging.info("touchscreen: thumbnail for %s: %s", name, info)
+            return finish_none
+        rects, cell = thumbnail_rects(img, origin, ui.PANEL,
+                                      ui.THUMB_GFX_MAX_RECTS)
         words = []
         for x0, y0, x1, y1, color in rects:
             words += [x0, y0, x1, y1, color]
         words.append(0xFF00)
         data = b''.join(bytes([(w >> 8) & 0xFF, w & 0xFF]) for w in words)
-        for off in range(0, len(data), THUMB_CHUNK):
-            self.link.write_raw(vp + 2 + off // 2, data[off:off + THUMB_CHUNK])
-        # Command 0x0004 = filled rectangles, then how many
-        self.link.write_words(vp, [0x0004, len(rects)])
-        self.thumb_reason = ("drew %s thumbnail as %d rectangles (%d px"
-                             " blocks)" % (info, len(rects), cell))
-        logging.info("touchscreen: thumbnail for %s: %s", name,
-                     self.thumb_reason)
+        def finish():
+            for off in range(0, len(data), THUMB_CHUNK):
+                self.link.write_raw(vp + 2 + off // 2,
+                                    data[off:off + THUMB_CHUNK])
+            # Command 0x0004 = filled rectangles, then how many
+            self.link.write_words(vp, [0x0004, len(rects)])
+            self.thumb_reason = ("drew %s thumbnail as %d rectangles (%d px"
+                                 " blocks)" % (info, len(rects), cell))
+            logging.info("touchscreen: thumbnail for %s: %s", name,
+                         self.thumb_reason)
+        return finish
     def _scan_files(self):
         vsd = self._lookup('virtual_sdcard')
         files = []
